@@ -2,6 +2,13 @@
 Changelog
 =========
 
+version 1.3.3.post3 (fork: Adi1231234/pylibmeshctrl)
+====================================================
+
+Improvements:
+	* Session.ls lists a folder on a device through the cached files tunnel, like upload and
+	  download, so a caller can see what is there before sending without opening another tunnel
+
 version 1.3.3.post2 (fork: Adi1231234/pylibmeshctrl)
 ====================================================
 

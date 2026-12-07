@@ -2100,6 +2100,27 @@ class Session(object):
         with open(filepath, "wb") as f:
             await self.download(node, source, f, skip_http_attempt=skip_http_attempt, skip_ws_attempt=skip_ws_attempt, unique_file_tunnel=unique_file_tunnel, timeout=timeout)
 
+    async def ls(self, node, directory, unique_file_tunnel=False, timeout=None):
+        '''
+        List a folder on a device, through the same files tunnel uploads and downloads use.
+
+        Args:
+            node (~meshctrl.device.Device|str): Device or id of device whose folder to list. If it is a string, the device will be fetched prior to tunnel creation.
+            directory (str): Path of the folder on the device
+            unique_file_tunnel (bool): True: Create a unique :py:class:`~meshctrl.files.Files` for this call, which will be cleaned up on return, else use cached or cache :py:class:`~meshctrl.files.Files`
+            timeout (int): duration in seconds to wait for a response before throwing an error
+
+        Returns:
+            list[dict]|None: One dict per entry as the agent sends it (n: name, t: 2 for a folder or 3 for a file, s: size of a file, d: date), or None when the folder is not there
+        '''
+        if not isinstance(node, device.Device):
+            node = await self.device_info(node)
+        if unique_file_tunnel:
+            async with self.file_explorer(node) as files:
+                return await files.ls(directory, timeout=timeout)
+        files = await self._cached_file_explorer(node, node.nodeid)
+        return await files.ls(directory, timeout=timeout)
+
     async def _cached_file_explorer(self, node, _id):
         if (_id not in self._file_tunnels or not self._file_tunnels[_id].alive):
             self._file_tunnels[_id] = await self.file_explorer(node).__aenter__()
