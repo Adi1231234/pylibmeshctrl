@@ -9,6 +9,9 @@ Improvements:
 	* An upload sends its command, its first window of chunks and uploaddone at once instead of
 	  waiting for uploadstart and for every ack: a small file takes one round trip, not three
 	  (0.8 s -> 0.32 s through a relay with a 260 ms round trip)
+	* upload takes append=True, which the agent already supports, to resume an upload that was cut
+	  off; a failed upload's stats carry "stage": "open" (the device could not open the file, e.g.
+	  its folder is missing) or "write"
 
 Bugs:
 	* Every upload chunk starts with the zero byte the agent strips, so a chunk that reaches the

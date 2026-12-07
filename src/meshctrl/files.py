@@ -240,7 +240,7 @@ class Files(tunnel.Tunnel):
         return tasks[2].result()
 
     @util._check_socket
-    async def upload(self, source, target, name=None, timeout=None):
+    async def upload(self, source, target, name=None, timeout=None, append=False):
         '''
         Upload a stream to a device.
 
@@ -249,9 +249,10 @@ class Files(tunnel.Tunnel):
             target (str): Path which to upload stream to on remote device
             name (str): Pass if target points at a directory instead of the file path. In that case, this will be the name of the file.
             timeout (int): duration in seconds to wait for a response before throwing an error
+            append (bool): Add to the end of the file instead of replacing it, e.g. to resume an upload that was cut off
 
         Raises:
-            :py:class:`~meshctrl.exceptions.FileTransferError`: File transfer failed. Info available on the `stats` property
+            :py:class:`~meshctrl.exceptions.FileTransferError`: File transfer failed. Info available on the `stats` property, whose "stage" is "open" when the device could not open the file and "write" when a write failed
             :py:class:`~meshctrl.exceptions.FileTransferCancelled`: File transfer cancelled. Info available on the `stats` property
             asyncio.TimeoutError: Command timed out
 
@@ -260,6 +261,8 @@ class Files(tunnel.Tunnel):
         '''
         request_id = f"upload_{self._get_request_id()}"
         data = { "action": 'upload', "reqid": request_id, "path": target, "name": name}
+        if append:
+            data["append"] = True
         request = {"id": request_id, "data": data, "type": "upload", "source": source, "target": target, "name": name, "size": 0, "done_sent": False, "finished": asyncio.Event(), "errored":asyncio.Event(), "error": None}
         await self._request_queue.put(request)
         await asyncio.wait_for(request["finished"].wait(), timeout)
@@ -350,9 +353,10 @@ class Files(tunnel.Tunnel):
                 request["errored"].set()
             request["finished"].set()
         elif action == "uploaderror":
-            request["return"] = {"result": False, "size": request["size"]}
-            failed = "open" if "reqid" in cmd else "write to"
-            request["error"] = exceptions.FileTransferError(f"The device could not {failed} {request['target']}", request["return"])
+            stage = "open" if "reqid" in cmd else "write"
+            request["return"] = {"result": False, "size": request["size"], "stage": stage}
+            verb = "open" if stage == "open" else "write to"
+            request["error"] = exceptions.FileTransferError(f"The device could not {verb} {request['target']}", request["return"])
             if "reqid" in cmd:
                 # The agent could not open the file. Nothing was written, and it ignores the
                 # chunks and the uploaddone already sent.

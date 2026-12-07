@@ -1991,7 +1991,7 @@ class Session(object):
             raise ValueError("No user or session given")
         await self._message_queue.put(json.dumps({"action": "interuser", "data": data, "sessionid": session, "userid": user}))
 
-    async def upload(self, node, source, target, unique_file_tunnel=False, timeout=None):
+    async def upload(self, node, source, target, unique_file_tunnel=False, timeout=None, append=False):
         '''
         Upload a stream to a device.
 
@@ -2001,6 +2001,7 @@ class Session(object):
             target (str): Path which to upload stream to on remote device
             unique_file_tunnel (bool): True: Create a unique :py:class:`~meshctrl.files.Files` for this call, which will be cleaned up on return, else use cached or cache :py:class:`~meshctrl.files.Files`
             timeout (int): duration in seconds to wait for a response before throwing an error
+            append (bool): Add to the end of the file instead of replacing it, e.g. to resume an upload that was cut off
 
         Raises:
             :py:class:`~meshctrl.exceptions.FileTransferError`: File transfer failed. Info available on the `stats` property
@@ -2013,10 +2014,10 @@ class Session(object):
             node = await self.device_info(node)
         if unique_file_tunnel:
             async with self.file_explorer(node) as files:
-                return await files.upload(source, target, timeout=timeout)
+                return await files.upload(source, target, timeout=timeout, append=append)
         else:
             files = await self._cached_file_explorer(node, node.nodeid)
-            return await files.upload(source, target, timeout=timeout)
+            return await files.upload(source, target, timeout=timeout, append=append)
 
 
     async def upload_file(self, node, filepath, target, unique_file_tunnel=False, timeout=None):
