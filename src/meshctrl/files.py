@@ -92,6 +92,8 @@ class Files(tunnel.Tunnel):
                 self._current_request = request
                 self._download_finished = request["finished"]
                 await self._message_queue.put(json.dumps(request["data"]))
+                if request["type"] == "upload":
+                    await self._start_upload()
                 await request["finished"].wait()
                 self._current_request = None
 
@@ -258,7 +260,7 @@ class Files(tunnel.Tunnel):
         '''
         request_id = f"upload_{self._get_request_id()}"
         data = { "action": 'upload', "reqid": request_id, "path": target, "name": name}
-        request = {"id": request_id, "data": data, "type": "upload", "source": source, "target": target, "name": name, "size": 0, "complete": False, "inflight": 0, "finished": asyncio.Event(), "errored":asyncio.Event(), "error": None}
+        request = {"id": request_id, "data": data, "type": "upload", "source": source, "target": target, "name": name, "size": 0, "done_sent": False, "finished": asyncio.Event(), "errored":asyncio.Event(), "error": None}
         await self._request_queue.put(request)
         await asyncio.wait_for(request["finished"].wait(), timeout)
         if request["error"] is not None:
@@ -332,39 +334,61 @@ class Files(tunnel.Tunnel):
             cmd = json.loads(data)
         except:
             return
+        request = self._current_request
         # A failed write is reported without a reqid, and can only be the upload in progress
-        if cmd.get("reqid", self._current_request["id"]) == self._current_request["id"]:
-            if cmd["action"] == "uploaddone":
-                self._current_request["return"] = {"result": True, "size": self._current_request["size"]}
-                self._current_request["finished"].set()
-            elif cmd["action"] == "uploadstart":
-                for _ in range(self._upload_window):
-                    if not await self._send_upload_chunk():
-                        break
-            elif cmd["action"] == "uploadack":
-                self._current_request["inflight"] -= 1
+        if cmd.get("reqid", request["id"]) != request["id"]:
+            return
+        action = cmd.get("action")
+        if action == "uploadack":
+            await self._send_upload_chunk()
+        elif action == "uploaddone":
+            # The agent handles a tunnel's messages in order, so this comes after every chunk
+            # was written (or failed to be) and the file is closed.
+            if request["error"] is None:
+                request["return"] = {"result": True, "size": request["size"]}
+            else:
+                request["errored"].set()
+            request["finished"].set()
+        elif action == "uploaderror":
+            request["return"] = {"result": False, "size": request["size"]}
+            failed = "open" if "reqid" in cmd else "write to"
+            request["error"] = exceptions.FileTransferError(f"The device could not {failed} {request['target']}", request["return"])
+            if "reqid" in cmd:
+                # The agent could not open the file. Nothing was written, and it ignores the
+                # chunks and the uploaddone already sent.
+                request["errored"].set()
+                request["finished"].set()
+            else:
+                # A write failed with the file open. The agent answers each chunk still in
+                # flight with another error, then the uploaddone sent now (if not already) closes
+                # the file: waiting for its answer leaves no stray error for the next request.
                 await self._send_upload_chunk()
-            elif cmd["action"] == "uploaderror":
-                self._current_request["return"] = {"result": False, "size": self._current_request["size"]}
-                self._current_request["error"] = exceptions.FileTransferError("Errored", self._current_request["return"])
-                self._current_request["errored"].set()
-                self._current_request["finished"].set()
+
+    async def _start_upload(self):
+        '''Send the first window of chunks right behind the upload command, with uploaddone too
+        when they hold the whole file, instead of waiting a round trip for uploadstart and another
+        for the last ack. The agent opens the file before it reads the next message, so they land
+        in it in order; a small file now takes one round trip instead of three.'''
+        for _ in range(self._upload_window):
+            if not await self._send_upload_chunk():
+                break
 
     async def _send_upload_chunk(self):
-        '''Queue the next chunk, or uploaddone once every chunk is sent and acked. Returns whether a chunk was queued.'''
+        '''Queue the next chunk, or uploaddone once the source is used up or the upload failed.
+        Returns whether a chunk was queued.'''
         request = self._current_request
-        if not request["complete"]:
-            data = request["source"].read(self._chunk_size)
-            if len(data) > 0:
-                request["size"] += len(data)
-                if data[0] == 0 or data[0] == 123:
-                    data = b'\0' + data
-                request["inflight"] += 1
-                await self._message_queue.put(data)
-                return True
-            request["complete"] = True
-        if request["inflight"] == 0:
-            await self._message_queue.put(json.dumps({ "action": 'uploaddone', "reqid": request["id"]}))
+        if request["done_sent"]:
+            return False
+        data = request["source"].read(self._chunk_size) if request["error"] is None else b''
+        if len(data) > 0:
+            request["size"] += len(data)
+            # Every chunk starts with the zero byte the agent strips. Required, not only for data
+            # starting with 0 or "{": a chunk that reaches the agent after it failed to open the
+            # file is parsed as a JSON command, and a leading zero makes sure it never parses.
+            await self._message_queue.put(b'\0' + data)
+            return True
+        request["done_sent"] = True
+        await self._message_queue.put(json.dumps({ "action": 'uploaddone', "reqid": request["id"]}))
         return False
 
     async def _handle_download(self, data):

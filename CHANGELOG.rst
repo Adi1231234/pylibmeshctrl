@@ -2,6 +2,21 @@
 Changelog
 =========
 
+version 1.3.3.post2 (fork: Adi1231234/pylibmeshctrl)
+====================================================
+
+Improvements:
+	* An upload sends its command, its first window of chunks and uploaddone at once instead of
+	  waiting for uploadstart and for every ack: a small file takes one round trip, not three
+	  (0.8 s -> 0.32 s through a relay with a 260 ms round trip)
+
+Bugs:
+	* Every upload chunk starts with the zero byte the agent strips, so a chunk that reaches the
+	  agent after it failed to open the file can never be parsed as a command
+	* A write error mid-upload fails the upload once the agent has answered every chunk in
+	  flight, so no stray uploaderror fails the next upload on the tunnel
+	* An upload error names the file and whether it could not be opened or written
+
 version 1.3.3.post1 (fork: Adi1231234/pylibmeshctrl)
 ====================================================
 
