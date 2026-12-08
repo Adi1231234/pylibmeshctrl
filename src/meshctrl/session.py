@@ -118,6 +118,7 @@ class Session(object):
 
         self.initialized = asyncio.Event()
         self._initialization_err = None
+        self._connected_once = False
 
         self._main_loop_task = asyncio.create_task(self._main_loop())
         self._main_loop_error = None
@@ -151,8 +152,9 @@ class Session(object):
 
 
             options["additional_headers"] = headers
-            async for websocket in websockets.asyncio.client.connect(self.url, proxy=self._proxy, process_exception=util._process_websocket_exception, max_size=None, user_agent_header=self.user_agent_header, **options):
+            async for websocket in websockets.asyncio.client.connect(self.url, proxy=self._proxy, process_exception=self._process_exception, max_size=None, user_agent_header=self.user_agent_header, **options):
                 self.alive = True
+                self._connected_once = True
                 self._socket_open.set()
                 try:
                     async with asyncio.TaskGroup() as tg:
@@ -169,6 +171,15 @@ class Session(object):
             self._main_loop_error = eg
             self.closed.set()
             self.initialized.set()
+
+    def _process_exception(self, exc):
+        """Whether a failed connect is retried. A handshake that times out ends a session that never
+        connected, so an unreachable server is reported instead of retried forever; once one has
+        connected, auto_reconnect retries it like any other network failure. Fatal there too, a
+        single reconnect slowed past websockets' 10 s open timeout ended the session for good."""
+        if self._connected_once and self.auto_reconnect and isinstance(exc, TimeoutError):
+            return None
+        return util._process_websocket_exception(exc)
 
     @classmethod
     async def create(cls, *args, **kwargs):
