@@ -2,6 +2,24 @@
 Changelog
 =========
 
+version 1.3.3.post5 (fork: Adi1231234/pylibmeshctrl)
+====================================================
+
+Improvements:
+	* Shell.read and Shell.expect wait for data to arrive instead of spinning on sleep(0), and the
+	  new Shell.read_some(timeout) returns what has arrived, waiting for some when nothing has, so a
+	  caller no longer polls read(block=False) on a timer
+
+Bugs:
+	* A session with auto_reconnect that had connected survives a reconnect whose handshake times
+	  out: it is retried like any other network failure, where it used to end the session for good
+
+version 1.3.3.post4 (fork: Adi1231234/pylibmeshctrl)
+====================================================
+
+Improvements:
+	* cryptography has a floor (>=46.0.5) instead of a 46.0.x cap, so it installs beside aioquic
+
 version 1.3.3.post3 (fork: Adi1231234/pylibmeshctrl)
 ====================================================
 
