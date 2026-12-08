@@ -45,6 +45,18 @@ class Shell(tunnel.Tunnel):
         super().__init__(session, nodeid, constants.Protocol.TERMINAL)
         self.recorded = None
         self._buffer = _BufferPipe()
+        # Set whenever data lands in the buffer, so readers wait for it instead of spinning.
+        self._arrived = asyncio.Event()
+
+    async def _wait_data(self, timeout=None):
+        """Wait until new data arrives, the tunnel closes, or `timeout` seconds pass.
+        Clear `_arrived` before checking the buffer, so nothing can land unnoticed in between."""
+        waits = [asyncio.ensure_future(self._arrived.wait()), asyncio.ensure_future(self.closed.wait())]
+        try:
+            await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for w in waits:
+                w.cancel()
 
 
     @util._check_socket
@@ -77,6 +89,7 @@ class Shell(tunnel.Tunnel):
         ret = []
         read_bytes = 0
         while True:
+            self._arrived.clear()
             d = self._buffer.read1(length-read_bytes if length is not None else -1)
             read_bytes += len(d)
             ret.append(d)
@@ -86,8 +99,33 @@ class Shell(tunnel.Tunnel):
                 break
             if not block and not len(d):
                 break
-            await asyncio.sleep(0)
+            if self.closed.is_set():
+                break
+            if not len(d):
+                await self._wait_data(None if timeout is None else max(0, timeout - (time.time() - start)))
         return b"".join(ret).decode("utf-8")
+
+    @util._check_socket
+    async def read_some(self, timeout=None):
+        """
+        Return the data that has arrived, waiting for some when none has
+
+        Args:
+            timeout (float): Seconds to wait when nothing has arrived. None == wait until data comes or the shell closes.
+
+        Returns:
+            str: Data read; empty when the timeout passed or the shell closed with nothing left to read
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            self._arrived.clear()
+            d = self._buffer.read1(-1)
+            if d:
+                return d.decode("utf-8")
+            left = None if deadline is None else deadline - time.monotonic()
+            if self.closed.is_set() or (left is not None and left <= 0):
+                return ""
+            await self._wait_data(left)
 
     @util._check_socket
     async def expect(self, regex, timeout=None):
@@ -109,6 +147,7 @@ class Shell(tunnel.Tunnel):
         if not isinstance(regex, re.Pattern):
             regex = re.compile(regex)
         while True:
+            self._arrived.clear()
             d = self._buffer.peek().decode("utf-8")
             match = regex.search(d)
             if match is not None:
@@ -116,7 +155,9 @@ class Shell(tunnel.Tunnel):
                 break
             if timeout is not None and time.time() - start >= timeout:
                 raise asyncio.TimeoutError
-            await asyncio.sleep(0)
+            if self.closed.is_set():
+                raise asyncio.TimeoutError
+            await self._wait_data(None if timeout is None else max(0, timeout - (time.time() - start)))
         return await self.read(read_bytes)
 
     async def _listen_data_task(self, websocket):
@@ -133,6 +174,7 @@ class Shell(tunnel.Tunnel):
                     except:
                         pass
                 self._buffer.write(message)
+                self._arrived.set()
             else:
                 self.recorded = False
                 if message == "cr":
